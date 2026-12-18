@@ -8,11 +8,11 @@ import pytest
 def test_orchard_graph_matches_uncaptured_short_rollout():
     import warp as wp
     from treesim.builder import generate_and_build
-    from treesim.config import TreeConfig, preset
+    from treesim.config import TreeConfig
     from treesim.sim import Sim
 
     wp.set_device("cuda:0")
-    config = TreeConfig(lsystem=preset("apple"))
+    config = TreeConfig.compliant("apple")
     config.seed = 0
     config.device = "cuda:0"
     config.fruit.enabled = True
@@ -23,6 +23,7 @@ def test_orchard_graph_matches_uncaptured_short_rollout():
 
     def run(captured):
         sim = Sim(tree, fps=60, substeps=3, enable_breaking=False, collisions=True)
+        assert sim.apples is not None, "test requires fruit"
         if captured:
             sim._capture()
             assert sim._graph is not None, "GPU graph capture failed"
