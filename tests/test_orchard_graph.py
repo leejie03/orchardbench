@@ -1,0 +1,57 @@
+"""Exercise graph parity on a tree, robot and fruit with collisions enabled."""
+
+import numpy as np
+import pytest
+
+
+@pytest.mark.gpu
+def test_orchard_graph_matches_uncaptured_short_rollout():
+    import warp as wp
+    from treesim.builder import generate_and_build
+    from treesim.config import TreeConfig, preset
+    from treesim.sim import Sim
+
+    wp.set_device("cuda:0")
+    config = TreeConfig(lsystem=preset("apple"))
+    config.seed = 0
+    config.device = "cuda:0"
+    config.fruit.enabled = True
+    config.fruit.max_count = 10
+    config.robot.enabled = True
+    config.foliage.set_density(0.3)
+    tree = generate_and_build(config, max_bodies=60000)
+
+    def run(captured):
+        sim = Sim(tree, fps=60, substeps=3, enable_breaking=False, collisions=True)
+        if captured:
+            sim._capture()
+            assert sim._graph is not None, "GPU graph capture failed"
+        snapshots = []
+        for frame in range(11):
+            if frame:
+                sim.step()
+            if frame in (0, 1, 3, 10):
+                snapshots.append((
+                    sim.state_0.body_q.numpy().copy(),
+                    sim.state_0.body_qd.numpy().copy(),
+                    sim.state_0.joint_q.numpy().copy(),
+                    sim.state_0.joint_qd.numpy().copy(),
+                    sim.apples.detached.copy(),
+                ))
+        return snapshots
+
+    plain = run(False)
+    captured = run(True)
+    for frame, baseline, graph in zip((0, 1, 3, 10), plain, captured, strict=True):
+        for name, left, right in zip(
+            ("body_q", "body_qd", "joint_q", "joint_qd", "fruit_detached"),
+            baseline, graph, strict=True,
+        ):
+            assert left.shape == right.shape
+            if name == "fruit_detached":
+                np.testing.assert_array_equal(left, right)
+            else:
+                assert np.isfinite(left).all() and np.isfinite(right).all()
+                delta = float(np.max(np.abs(left - right), initial=0))
+                print(f"ORCHARD_GRAPH frame={frame} field={name} max_diff={delta:.9g}", flush=True)
+                np.testing.assert_allclose(right, left, rtol=1e-4, atol=1e-4)
