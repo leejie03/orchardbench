@@ -6,6 +6,35 @@ import numpy as np
 import pytest
 
 
+def test_capture_failure_restores_state_references(monkeypatch):
+    from treesim import sim as sim_module
+
+    sim = sim_module.Sim.__new__(sim_module.Sim)
+    first, second = object(), object()
+    sim.state_0, sim.state_1 = first, second
+    sim._graph = object()
+    sim.model = SimpleNamespace(device="cuda")
+    monkeypatch.setattr(sim_module.wp, "get_device", lambda device: SimpleNamespace(is_cuda=True))
+
+    class Capture:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def fail(*, graph_capture):
+        assert graph_capture
+        sim.state_0, sim.state_1 = sim.state_1, sim.state_0
+        raise RuntimeError("capture failed")
+
+    sim._simulate = fail
+    monkeypatch.setattr(sim_module.wp, "ScopedCapture", Capture)
+    sim._capture()
+    assert sim._graph is None
+    assert sim.state_0 is first and sim.state_1 is second
+
+
 @pytest.mark.gpu
 @pytest.mark.parametrize("substeps", [1, 2, 3, 4])
 def test_captured_sim_matches_uncaptured_freefall(substeps):
