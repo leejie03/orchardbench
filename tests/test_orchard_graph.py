@@ -5,7 +5,8 @@ import pytest
 
 
 @pytest.mark.gpu
-def test_orchard_graph_matches_uncaptured_short_rollout():
+@pytest.mark.parametrize("breaking", [False, True])
+def test_orchard_graph_matches_uncaptured_short_rollout(breaking):
     import warp as wp
     from treesim.builder import generate_and_build
     from treesim.config import TreeConfig
@@ -19,10 +20,11 @@ def test_orchard_graph_matches_uncaptured_short_rollout():
     config.fruit.max_count = 10
     config.robot.enabled = True
     config.foliage.set_density(0.3)
+    config.breaking.enabled = breaking
     tree = generate_and_build(config, max_bodies=60000)
 
     def run(captured):
-        sim = Sim(tree, fps=60, substeps=3, enable_breaking=False, collisions=True)
+        sim = Sim(tree, fps=60, substeps=3, enable_breaking=breaking, collisions=True)
         assert sim.apples is not None, "test requires fruit"
         if captured:
             sim._capture()
@@ -38,21 +40,25 @@ def test_orchard_graph_matches_uncaptured_short_rollout():
                     sim.state_0.joint_q.numpy().copy(),
                     sim.state_0.joint_qd.numpy().copy(),
                     sim.apples.detached.copy(),
+                    np.asarray([sim.breaker.broken_count if sim.breaker else 0]),
                 ))
+        if breaking:
+            assert sim.breaker is not None
+            assert sim.breaker.broken_count == 0, "shared-model comparison requires no breaks"
         return snapshots
 
     plain = run(False)
     captured = run(True)
     for frame, baseline, graph in zip((0, 1, 3, 10), plain, captured, strict=True):
         for name, left, right in zip(
-            ("body_q", "body_qd", "joint_q", "joint_qd", "fruit_detached"),
+            ("body_q", "body_qd", "joint_q", "joint_qd", "fruit_detached", "branch_breaks"),
             baseline, graph, strict=True,
         ):
             assert left.shape == right.shape
-            if name == "fruit_detached":
+            if name in ("fruit_detached", "branch_breaks"):
                 np.testing.assert_array_equal(left, right)
             else:
                 assert np.isfinite(left).all() and np.isfinite(right).all()
                 delta = float(np.max(np.abs(left - right), initial=0))
-                print(f"ORCHARD_GRAPH frame={frame} field={name} max_diff={delta:.9g}", flush=True)
+                print(f"ORCHARD_GRAPH breaking={breaking} frame={frame} field={name} max_diff={delta:.9g}", flush=True)
                 np.testing.assert_allclose(right, left, rtol=1e-4, atol=1e-4)
