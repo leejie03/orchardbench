@@ -37,7 +37,8 @@ def test_capture_failure_restores_state_references(monkeypatch):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("substeps", [1, 2, 3, 4])
-def test_captured_sim_matches_uncaptured_freefall(substeps):
+@pytest.mark.parametrize("contact", [False, True])
+def test_captured_sim_matches_uncaptured_physics(substeps, contact):
     import newton
     import warp as wp
     from treesim.config import TreeConfig
@@ -45,7 +46,11 @@ def test_captured_sim_matches_uncaptured_freefall(substeps):
 
     def run(captured):
         builder = newton.ModelBuilder()
-        body = builder.add_body(xform=wp.transform(wp.vec3(0, 0, 3), wp.quat_identity()))
+        if contact:
+            builder.add_ground_plane()
+        body = builder.add_body(
+            xform=wp.transform(wp.vec3(0, 0, 0.3 if contact else 3), wp.quat_identity())
+        )
         builder.add_shape_box(body=body, hx=0.1, hy=0.1, hz=0.1)
         model = builder.finalize()
         config = TreeConfig()
@@ -59,12 +64,12 @@ def test_captured_sim_matches_uncaptured_freefall(substeps):
             robot_data=None,
             state_pair=lambda: (model.state(), model.state()),
         )
-        sim = Sim(tree, fps=60, substeps=substeps, enable_breaking=False, collisions=False)
+        sim = Sim(tree, fps=60, substeps=substeps, enable_breaking=False, collisions=contact)
         if captured:
             sim._capture()
             assert sim._graph is not None, "GPU graph capture failed"
         positions, velocities = [], []
-        for _ in range(30):
+        for _ in range(60 if contact else 30):
             sim.step()
             positions.append(float(sim.state_0.body_q.numpy()[body, 2]))
             velocities.append(sim.state_0.body_qd.numpy()[body].copy())
@@ -72,8 +77,10 @@ def test_captured_sim_matches_uncaptured_freefall(substeps):
 
     uncaptured_q, uncaptured_v = run(False)
     captured_q, captured_v = run(True)
+    if contact:
+        assert 0.05 < uncaptured_q[-1] < 0.15, "box did not settle on the ground"
     print(
-        f"SIM_GRAPH substeps={substeps} "
+        f"SIM_GRAPH substeps={substeps} contact={contact} "
         f"position_max_diff={np.max(np.abs(uncaptured_q-captured_q)):.9f} "
         f"velocity_max_diff={np.max(np.abs(uncaptured_v-captured_v)):.9f}"
     )
