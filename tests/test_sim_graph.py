@@ -1,0 +1,52 @@
+"""Verify OrchardBench's captured substep loop advances the same state as CPU-driven launches."""
+
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("substeps", [1, 2, 3, 4])
+def test_captured_sim_matches_uncaptured_freefall(substeps):
+    import newton
+    import warp as wp
+    from treesim.config import TreeConfig
+    from treesim.sim import Sim
+
+    def run(captured):
+        builder = newton.ModelBuilder()
+        body = builder.add_body(xform=wp.transform(wp.vec3(0, 0, 3), wp.quat_identity()))
+        builder.add_shape_box(body=body, hx=0.1, hy=0.1, hz=0.1)
+        model = builder.finalize()
+        config = TreeConfig()
+        config.physics.linear_drag = 0.0
+        config.physics.angular_drag = 0.0
+        config.physics.ground_z = -100.0
+        tree = SimpleNamespace(
+            model=model,
+            config=config,
+            apple_data=None,
+            robot_data=None,
+            state_pair=lambda: (model.state(), model.state()),
+        )
+        sim = Sim(tree, fps=60, substeps=substeps, enable_breaking=False, collisions=False)
+        if captured:
+            sim._capture()
+            assert sim._graph is not None, "GPU graph capture failed"
+        positions, velocities = [], []
+        for _ in range(30):
+            sim.step()
+            positions.append(float(sim.state_0.body_q.numpy()[body, 2]))
+            velocities.append(sim.state_0.body_qd.numpy()[body].copy())
+        return np.asarray(positions), np.asarray(velocities)
+
+    uncaptured_q, uncaptured_v = run(False)
+    captured_q, captured_v = run(True)
+    print(
+        f"SIM_GRAPH substeps={substeps} "
+        f"position_max_diff={np.max(np.abs(uncaptured_q-captured_q)):.9f} "
+        f"velocity_max_diff={np.max(np.abs(uncaptured_v-captured_v)):.9f}"
+    )
+    np.testing.assert_allclose(captured_q, uncaptured_q, rtol=1e-4, atol=1e-4)
+    np.testing.assert_allclose(captured_v, uncaptured_v, rtol=1e-4, atol=1e-4)
