@@ -223,11 +223,13 @@ class Sim:
         to call again after a break changes the model."""
         self._graph = None
         if wp.get_device(self.model.device).is_cuda:
+            states = self.state_0, self.state_1
             try:
                 with wp.ScopedCapture() as cap:
-                    self._simulate()
+                    self._simulate(graph_capture=True)
                 self._graph = cap.graph
             except Exception:
+                self.state_0, self.state_1 = states
                 self._graph = None
 
     # -- external force API --------------------------------------------------
@@ -249,8 +251,8 @@ class Sim:
         self._drag_scale.assign(self._drag_scale_host)
 
     # -- core loop -----------------------------------------------------------
-    def _simulate(self):
-        for _ in range(self.substeps):
+    def _simulate(self, *, graph_capture=False):
+        for substep in range(self.substeps):
             self.state_0.clear_forces()
             if self.viewer is not None:
                 self.viewer.apply_forces(self.state_0)        # mouse-drag forces
@@ -285,7 +287,11 @@ class Sim:
             if self.collisions:
                 self.model.collide(self.state_0, self.contacts)
             self.solver.step(self.state_0, self.state_1, self.control, self.contacts, self.sim_dt)
-            self.state_0, self.state_1 = self.state_1, self.state_0
+            if graph_capture and self.substeps % 2 and substep == self.substeps - 1:
+                # Replay must start from the previous frame's final state.
+                self.state_0.assign(self.state_1)
+            else:
+                self.state_0, self.state_1 = self.state_1, self.state_0
 
     def step(self):
         if self._graph is not None:
